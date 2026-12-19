@@ -381,6 +381,10 @@ td.hno{font-weight:800;background:#f9fafb;}
     <!-- 音声入力（要望20261127） -->
     <div id="voiceRow">
       <button type="button" class="action-btn light small" id="voiceBtn" onclick="toggleVoice()" style="margin:4px 0;">🎤 音声で入力</button>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="text" id="voiceInput" placeholder="ここをタップ→キーボードの🎤で話す" enterkeyhint="done" autocomplete="off" style="flex:1;min-width:0;margin:0;" onkeydown="if(event.key==='Enter'){event.preventDefault();applyVoiceInput();}">
+        <button type="button" class="action-btn light small" style="width:auto;margin:0;white-space:nowrap;" onclick="applyVoiceInput()">反映</button>
+      </div>
       <div class="small" id="voiceText" style="min-height:1.2em;"></div>
     </div>
     <label class="required" style="margin-top:0;" id="clubLabel">クラブ</label>
@@ -1384,7 +1388,33 @@ function renderInputModeBtns(){ renderRecCfg(); }
 /* ============ 音声入力（要望20261127）：話した内容からクラブ・結果・距離・ライ・ミスなどを選ぶ ============ */
 function vNorm(t){
   const k={"一":"1","二":"2","三":"3","四":"4","五":"5","六":"6","七":"7","八":"8","九":"9","〇":"0"};
-  return String(t||"").replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[一二三四五六七八九〇]/g,c=>k[c]).replace(/\s+/g,"");
+  let x=String(t||"").replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+  // 漢数字（百五十・二百・八十 など）を数字に
+  x=x.replace(/([一二三四五六七八九])?百([一二三四五六七八九])?(十)?([一二三四五六七八九])?/g,(_,h,a,j,b)=>String((h?+k[h]:1)*100+(j?(a?+k[a]:1)*10+(b?+k[b]:0):(a?+k[a]*10:0)+(b?+k[b]:0))));
+  x=x.replace(/([一二三四五六七八九])?十([一二三四五六七八九])?/g,(_,a,b)=>String((a?+k[a]:1)*10+(b?+k[b]:0)));
+  x=x.replace(/[一二三四五六七八九〇]/g,c=>k[c]).replace(/\s+/g,"");
+  VOICE_FIX.forEach(([re,v])=>{ x=x.replace(re,v); });
+  return x;
+}
+/* 音声認識の聞き違い・ひらがな書きをゴルフの語に寄せる */
+const VOICE_FIX=[
+  [/どらいばー?|ドライバ(?!ー)/g,"ドライバー"],[/ぱたー|バター/g,"パター"],[/ぱっと|パッと|パッド/g,"パット"],
+  [/あいあん|愛アン|アイヤン|アイアーン/g,"アイアン"],[/うっど|ウット/g,"ウッド"],[/ゆーてぃりてぃー?|ユーティリティー/g,"ユーティリティ"],
+  [/ウエッジ|ウェッチ|うぇっじ/g,"ウェッジ"],[/ぴっちんぐ/g,"ピッチング"],[/さんど/g,"サンド"],
+  [/やーど|ヤート/g,"ヤード"],[/らふ|裸婦/g,"ラフ"],[/ばんかー/g,"バンカー"],[/ふぇあうぇい|フェアウエー|フェアウェー/g,"フェアウェイ"],
+  [/おーびー|オービー|オーピー|0B|ＯＢ/gi,"OB"],[/すらいす/g,"スライス"],[/ふっく/g,"フック"],[/だふ/g,"ダフ"],[/とっぷ/g,"トップ"],
+  [/ちょろ/g,"チョロ"],[/しゃんく/g,"シャンク"],[/ないす/g,"ナイス"],[/しょーと/g,"ショート"],[/おーばー/g,"オーバー"],
+  [/みぎ/g,"右"],[/ひだり/g,"左"],[/いけ(?=に|ぽ|$)/g,"池"],[/はやし/g,"林"],[/きろく$/g,"記録"]
+];
+/* 読み取れた項目の数（音声認識の候補から一番よく読めた物を選ぶため） */
+function voiceScore(text){
+  const o=parseVoice(text); let n=0;
+  ["club","putts","distYd","band","lie","flight","cause","result","memo"].forEach(k=>{ if(o[k]!=null&&o[k]!=="")n++; });
+  return n+o.special.length+o.dir.length+o.hit.length+o.wind.length+(o.fw?1:0)+(o.commit?1:0);
+}
+function applyVoiceInput(){
+  const el=document.getElementById("voiceInput"); const text=(el.value||"").trim(); if(!text)return;
+  const r=applyVoiceText(text); if(r&&r.done.length){ el.value=""; el.blur(); }
 }
 /* 文字列 → 入力内容（純関数。テストしやすいように画面操作と分ける） */
 function parseVoice(text){
@@ -1443,7 +1473,7 @@ function parseVoice(text){
   }
   // メモ（「メモ ○○」以降）・記録の合図
   if(m=String(text||"").match(/メモ[、。:：\s]*(.+)$/))o.memo=m[1].replace(/(記録|登録)(して|する)?[。]?$/,"").trim();
-  o.commit=/(記録|登録)(して|する)?[。]?$/.test(String(text||"").trim());
+  o.commit=/(記録|登録)(して|する)?[。]?$/.test(String(text||"").trim())||/(記録|登録)(して|する)?[。]?$/.test(t);
   return o;
 }
 /* 入力内容を画面へ反映（既存のボタンを押すので、表示・保存の処理はそのまま働く） */
@@ -1480,10 +1510,17 @@ function toggleVoice(){
   const btn=document.getElementById("voiceBtn"), vt=document.getElementById("voiceText");
   if(!SR){ vt.textContent="このブラウザは音声入力に対応していません（Chrome・Safari の新しい版で使えます）"; return; }
   if(voiceRec){ try{voiceRec.stop();}catch(_){ } return; }
-  const r=new SR(); r.lang="ja-JP"; r.interimResults=false; r.maxAlternatives=1; voiceRec=r;
+  const r=new SR(); r.lang="ja-JP"; r.interimResults=false; r.maxAlternatives=5; r.continuous=true; voiceRec=r;
   btn.classList.add("listening"); btn.textContent="🎤 聞いています…（もう一度押すと止まります）";
   vt.textContent="例：「残り150ヤード フェアウェイから 7番アイアン ナイス」「ドライバー 右 OB」「2パット 記録」";
-  r.onresult=e=>{ const text=e.results[0][0].transcript; applyVoiceText(text); };
+  r.onresult=e=>{
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const res=e.results[i]; if(!res.isFinal)continue;
+      let best=res[0].transcript, bs=voiceScore(best);
+      for(let j=1;j<res.length;j++){ const sc=voiceScore(res[j].transcript); if(sc>bs){ bs=sc; best=res[j].transcript; } }
+      applyVoiceText(best);
+    }
+  };
   r.onerror=e=>{ vt.textContent=e.error==="not-allowed"?"マイクの使用が許可されていません（ブラウザの設定で許可してください）":e.error==="no-speech"?"音声が聞き取れませんでした":"音声入力エラー："+e.error; };
   r.onend=()=>{ voiceRec=null; btn.classList.remove("listening"); btn.textContent="🎤 音声で入力"; };
   try{ r.start(); }catch(e){ voiceRec=null; btn.classList.remove("listening"); btn.textContent="🎤 音声で入力"; vt.textContent="音声入力を始められませんでした"; }
